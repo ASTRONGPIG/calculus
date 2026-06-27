@@ -1,0 +1,1 @@
+"""Integral OCR calculator package."""
