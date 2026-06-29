@@ -37,7 +37,8 @@ class PdfWriter:
                 lines.append(latex(item["result"]))
                 lines.append("\\]")
             else:
-                lines.append("\\textbf{Failed:} " + self._escape_tex(item["error"]))
+                lines.append("\\noindent\\textbf{Failed}")
+                lines.append(self._error_line(item))
 
         lines.append("\\end{document}")
         return "\n".join(lines)
@@ -86,3 +87,13 @@ class PdfWriter:
     def _text_line(self, text):
         text = self._escape_tex(text)
         return "\\noindent\\texttt{" + text + "}\\par"
+
+    def _error_line(self, item):
+        error_type = item.get("error_type") or "Error"
+        error = self._first_line(item.get("error") or "")
+        message = f"{error_type}: {error}" if error else error_type
+        return self._text_line(message)
+
+    @staticmethod
+    def _first_line(text):
+        return str(text).replace("\r", "\n").split("\n", 1)[0]
