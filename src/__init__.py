@@ -1,1 +1,1 @@
-"""Integral OCR calculator package."""
+"""Integral VLM calculator package."""

@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import sympy as sp
 
-from .parameterization_tools import apply_parameterization_tool
+from ..parameterization.tools import apply_parameterization_tool
 
 
 def normalize_strategy(data):

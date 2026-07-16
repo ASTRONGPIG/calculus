@@ -32,7 +32,14 @@ class PdfWriter:
                 title += " failure"
 
             lines.append(f"\\subsection*{{{title}}}")
+            problem_tex = item.get("extracted_latex") or item.get("modeling_problem")
+            if problem_tex:
+                lines.append("\\noindent\\textbf{Problem}")
+                lines.append(str(problem_tex))
+                lines.append("\\par")
+
             if item["success"]:
+                lines.append("\\noindent\\textbf{Answer}")
                 lines.append("\\[")
                 lines.append(latex(item["result"]))
                 lines.append("\\]")

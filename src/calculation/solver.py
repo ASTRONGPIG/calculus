@@ -1,10 +1,11 @@
 import multiprocessing as mp
 import traceback
 
-from .json_utils import load_json_from_llm
-from .solvers.line_integral import solve_line_integral_scalar
-from .solvers.multiple_integral import solve_multiple_integral
-from .solvers.surface_integral import solve_surface_integral_scalar
+from ..common import load_json_from_llm
+from .line_integral import solve_line_integral_scalar
+from .multiple_integral import solve_multiple_integral
+from .result_simplifier import simplify_result
+from .surface_integral import solve_surface_integral_scalar
 from .strategy_normalizer import normalize_strategy
 
 
@@ -56,11 +57,11 @@ class IntegralSolver:
 
         integral_type = data.get("type", "multiple_integral")
         if integral_type == "line_integral_scalar":
-            return solve_line_integral_scalar(data)
+            return simplify_result(solve_line_integral_scalar(data))
         if integral_type == "surface_integral_scalar":
-            return solve_surface_integral_scalar(data)
+            return simplify_result(solve_surface_integral_scalar(data))
         if integral_type in {"multiple_integral", "definite_integral", "indefinite_integral"}:
-            return solve_multiple_integral(data)
+            return simplify_result(solve_multiple_integral(data))
 
         raise ValueError(f"Unsupported integral type: {integral_type}")
 

@@ -1,6 +1,6 @@
 import sympy as sp
 
-from ..sympy_utils import make_parameter_symbol, parse_bound, simplify_result
+from .sympy_utils import make_parameter_symbol, parse_bound, parse_expression
 
 
 def solve_line_integral_scalar(data):
@@ -18,12 +18,12 @@ def solve_line_integral_scalar(data):
     })
 
     components = [
-        sp.sympify(component, locals=symbols)
+        parse_expression(component, symbols)
         for component in curve["components"].values()
     ]
-    expr = sp.sympify(data["integrand"], locals=symbols)
+    expr = parse_expression(data["integrand"], symbols)
     substitutions = {
-        symbols[coordinate]: sp.sympify(component, locals=symbols)
+        symbols[coordinate]: parse_expression(component, symbols)
         for coordinate, component in curve["components"].items()
     }
 
@@ -35,4 +35,4 @@ def solve_line_integral_scalar(data):
     lower = parse_bound(curve["lower"], symbols)
     upper = parse_bound(curve["upper"], symbols)
 
-    return simplify_result(sp.integrate(integrand, (parameter, lower, upper)))
+    return sp.integrate(integrand, (parameter, lower, upper))

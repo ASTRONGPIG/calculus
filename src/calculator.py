@@ -3,35 +3,60 @@ from pathlib import Path
 
 import sympy as sp
 
-from .integral_solver import IntegralSolver
-from .latex_parser import LatexIntegralParser
-from .pdf_writer import PdfWriter
+from .modeling import LatexIntegralParser
+from .output import PdfWriter
+from .calculation import IntegralSolver
 
 
 class IntegralCalculator:
-    def __init__(self, parser=None, solver=None, pdf_writer=None):
-        self.parser = parser or LatexIntegralParser()
+    def __init__(self, parser=None, solver=None, pdf_writer=None, vlm_layer=None):
+        self.parser = parser or LatexIntegralParser(vlm_layer=vlm_layer)
         self.solver = solver or IntegralSolver()
         self.pdf_writer = pdf_writer or PdfWriter()
 
     def calculate(self, image_path, save_pdf=True, tex_path="output.tex"):
-        print("\n[1] OCR...")
+        print("\n[1] VLM...")
         problem = self.parser.image_to_problem(image_path)
         latex_text = problem["latex"]
         text = problem["text"]
         print("LaTeX:", latex_text)
-        print("Formula candidate:", problem["formula_candidate"])
-        print("Text OCR:", text or "<empty>")
-        print("Text OCR engine:", problem["text_ocr_engine"] or "<none>")
-        if not problem["text_ocr_engine"]:
-            for reason in problem["text_ocr_reasons"]:
-                print("Text OCR reason:", reason)
+        if text:
+            print("Text:", text)
+        for warning in problem.get("warnings", []):
+            print("VLM warning:", warning)
 
-        print("\n[2] LLM parsing...")
-        parsed = self.parser.parse_with_llm(latex_text, text)
+        print("\n[2] Problem extraction...")
+        extracted = self.parser.extract_problem_result(problem)
+        print("Type:", extracted["type"])
+        if extracted["complete"]:
+            extracted_latex = extracted["problem"]
+            print("Problem:", extracted_latex)
+        else:
+            print("Problem: <incomplete>")
+            if extracted["partial_problem"]:
+                print("Partial problem:", extracted["partial_problem"])
+            missing = ", ".join(extracted["missing_fields"] + extracted["ambiguous_fields"])
+            raise ValueError(f"Problem extraction incomplete: {missing}")
+        if extracted["missing_fields"]:
+            print("Missing fields:", ", ".join(extracted["missing_fields"]))
+
+        print("\n[3] Parameterization...")
+        parameterized = self.parser.parameterize_problem_result(extracted)
+        if parameterized["requires_parameterization"]:
+            if parameterized["missing_fields"]:
+                missing = ", ".join(parameterized["missing_fields"])
+                raise ValueError(f"Parameterization incomplete: {missing}")
+            modeling_problem = parameterized["modeling_problem"]
+            print("Modeling problem:", modeling_problem)
+        else:
+            modeling_problem = extracted_latex
+            print("Direct: no parameterization needed")
+
+        print("\n[4] LLM modeling...")
+        parsed = self.parser.parse_with_llm(modeling_problem, text, extracted["type"])
         print("Parsed JSON:", parsed)
 
-        print("\n[3] SymPy solving...")
+        print("\n[5] SymPy calculation...")
         result = self.solver.solve(parsed)
 
         print("\n=== FINAL ANSWER ===")
@@ -47,8 +72,10 @@ class IntegralCalculator:
         image_paths,
         output_tex="output.tex",
         start_index=1,
+        indices=None,
         votes=1,
         workers=1,
+        write_output=True,
     ):
         if votes < 1:
             raise ValueError("votes must be greater than or equal to 1.")
@@ -56,33 +83,72 @@ class IntegralCalculator:
             raise ValueError("workers must be greater than or equal to 1.")
 
         results = []
-        for index, image_path in enumerate(image_paths, start=start_index):
+        if indices is None:
+            indices = range(start_index, start_index + len(image_paths))
+
+        for index, image_path in zip(indices, image_paths):
             image_path = Path(image_path)
             latex_text = ""
+            extracted_latex = ""
+            modeling_problem = ""
             text = ""
             parsed = None
+            problem = {}
+            extracted = {}
 
             print(f"\n========== [{index}] {image_path} ==========")
             try:
-                print("\n[1] OCR...")
+                print("\n[1] VLM...")
                 problem = self.parser.image_to_problem(str(image_path))
                 latex_text = problem["latex"]
                 text = problem["text"]
                 print("LaTeX:", latex_text)
-                print("Formula candidate:", problem["formula_candidate"])
-                print("Text OCR:", text or "<empty>")
-                print("Text OCR engine:", problem["text_ocr_engine"] or "<none>")
-                if not problem["text_ocr_engine"]:
-                    for reason in problem["text_ocr_reasons"]:
-                        print("Text OCR reason:", reason)
+                if text:
+                    print("Text:", text)
+                for warning in problem.get("warnings", []):
+                    print("VLM warning:", warning)
 
-                print("\n[2] LLM parsing...")
-                vote_result = self._solve_with_votes(latex_text, text, votes, workers)
+                print("\n[2] Problem extraction...")
+                extracted = self.parser.extract_problem_result(problem)
+                print("Type:", extracted["type"])
+                if extracted["complete"]:
+                    extracted_latex = extracted["problem"]
+                    print("Problem:", extracted_latex)
+                else:
+                    print("Problem: <incomplete>")
+                    if extracted["partial_problem"]:
+                        extracted_latex = extracted["partial_problem"]
+                        print("Partial problem:", extracted["partial_problem"])
+                    missing = ", ".join(extracted["missing_fields"] + extracted["ambiguous_fields"])
+                    raise ValueError(f"Problem extraction incomplete: {missing}")
+                if extracted["missing_fields"]:
+                    print("Missing fields:", ", ".join(extracted["missing_fields"]))
+
+                print("\n[3] Parameterization...")
+                parameterized = self.parser.parameterize_problem_result(extracted)
+                if parameterized["requires_parameterization"]:
+                    if parameterized["missing_fields"]:
+                        missing = ", ".join(parameterized["missing_fields"])
+                        raise ValueError(f"Parameterization incomplete: {missing}")
+                    modeling_problem = parameterized["modeling_problem"]
+                    print("Modeling problem:", modeling_problem)
+                else:
+                    modeling_problem = extracted_latex
+                    print("Direct: no parameterization needed")
+
+                print("\n[4] LLM modeling...")
+                vote_result = self._solve_with_votes(
+                    modeling_problem,
+                    text,
+                    votes,
+                    workers,
+                    extracted["type"],
+                )
                 parsed = vote_result["parsed"]
                 result = vote_result["result"]
                 print("Parsed JSON:", parsed)
 
-                print("\n[3] SymPy solving...")
+                print("\n[5] SymPy calculation...")
                 print(
                     f"Votes: {vote_result['vote_count']}/{votes} "
                     f"(successes: {vote_result['success_count']})"
@@ -94,7 +160,14 @@ class IntegralCalculator:
                         "index": index,
                         "image": str(image_path),
                         "latex_text": latex_text,
+                        "extracted_latex": extracted_latex,
+                        "extracted_type": extracted.get("type"),
+                        "extraction_missing_fields": extracted.get("missing_fields", []),
+                        "modeling_problem": modeling_problem,
+                        "extracted_type": extracted["type"],
+                        "extraction_missing_fields": extracted["missing_fields"],
                         "text": text,
+                        "vlm_warnings": problem.get("warnings", []),
                         "parsed": parsed,
                         "result": result,
                         "success": True,
@@ -112,7 +185,10 @@ class IntegralCalculator:
                         "index": index,
                         "image": str(image_path),
                         "latex_text": latex_text,
+                        "extracted_latex": extracted_latex,
+                        "modeling_problem": modeling_problem,
                         "text": text,
+                        "vlm_warnings": problem.get("warnings", []),
                         "parsed": parsed,
                         "result": None,
                         "success": False,
@@ -121,12 +197,13 @@ class IntegralCalculator:
                     }
                 )
 
-        self.pdf_writer.save_batch_pdf(results, output_tex)
+        if write_output:
+            self.pdf_writer.save_batch_pdf(results, output_tex)
         return results
 
-    def _solve_with_votes(self, latex_text, text, votes, workers):
+    def _solve_with_votes(self, latex_text, text, votes, workers, problem_type=None):
         if votes == 1:
-            parsed, result = self._parse_and_solve(latex_text, text)
+            parsed, result = self._parse_and_solve(latex_text, text, problem_type)
             return {
                 "parsed": parsed,
                 "result": result,
@@ -138,7 +215,12 @@ class IntegralCalculator:
         max_workers = min(workers, votes)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [
-                executor.submit(self._parse_and_solve_attempt, latex_text, text)
+                executor.submit(
+                    self._parse_and_solve_attempt,
+                    latex_text,
+                    text,
+                    problem_type,
+                )
                 for _ in range(votes)
             ]
             for future in as_completed(futures):
@@ -167,9 +249,9 @@ class IntegralCalculator:
             "success_count": len(successes),
         }
 
-    def _parse_and_solve_attempt(self, latex_text, text):
+    def _parse_and_solve_attempt(self, latex_text, text, problem_type=None):
         try:
-            parsed, result = self._parse_and_solve(latex_text, text)
+            parsed, result = self._parse_and_solve(latex_text, text, problem_type)
             return {
                 "success": True,
                 "parsed": parsed,
@@ -184,8 +266,8 @@ class IntegralCalculator:
                 "error": f"{type(exc).__name__}: {exc}",
             }
 
-    def _parse_and_solve(self, latex_text, text):
-        parsed = self.parser.parse_with_llm(latex_text, text)
+    def _parse_and_solve(self, latex_text, text, problem_type=None):
+        parsed = self.parser.parse_with_llm(latex_text, text, problem_type)
         result = self.solver.solve(parsed)
         return parsed, result
 

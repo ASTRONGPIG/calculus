@@ -3,5 +3,7 @@ test/
 *.env
 output.*
 __pycache__/
+.venv/
 .agents/
 ocr_models/
+images/

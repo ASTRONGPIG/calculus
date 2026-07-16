@@ -1,6 +1,6 @@
 import sympy as sp
 
-from ..sympy_utils import parse_bound, simplify_result
+from .sympy_utils import parse_bound, parse_expression
 
 
 def solve_multiple_integral(data):
@@ -10,7 +10,7 @@ def solve_multiple_integral(data):
         item["variable"]: sp.Symbol(item["variable"])
         for item in integrals
     }
-    expr = sp.sympify(data["integrand"], locals=symbols)
+    expr = parse_expression(data["integrand"], symbols)
 
     limits = []
     for item in integrals:
@@ -33,7 +33,7 @@ def solve_multiple_integral(data):
                 f"Integral for {item['variable']} must have both bounds or no bounds."
             )
 
-    return simplify_result(sp.integrate(expr, *limits))
+    return sp.integrate(expr, *limits)
 
 
 def normalize_integral_data(data):

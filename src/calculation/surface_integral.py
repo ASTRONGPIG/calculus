@@ -1,6 +1,6 @@
 import sympy as sp
 
-from ..sympy_utils import make_parameter_symbol, parse_bound, simplify_result
+from .sympy_utils import make_parameter_symbol, parse_bound, parse_expression
 
 
 def solve_surface_integral_scalar(data):
@@ -24,10 +24,10 @@ def solve_surface_integral_scalar(data):
     })
 
     component_values = {
-        coordinate: sp.sympify(component, locals=symbols)
+        coordinate: parse_expression(component, symbols)
         for coordinate, component in surface["components"].items()
     }
-    expr = sp.sympify(data["integrand"], locals=symbols)
+    expr = parse_expression(data["integrand"], symbols)
     substitutions = {
         symbols[coordinate]: component
         for coordinate, component in component_values.items()
@@ -57,4 +57,4 @@ def solve_surface_integral_scalar(data):
             )
         )
 
-    return simplify_result(sp.integrate(integrand, *limits))
+    return sp.integrate(integrand, *limits)
