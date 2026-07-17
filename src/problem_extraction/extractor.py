@@ -12,12 +12,14 @@ class ProblemExtractor:
         api_key=None,
         base_url=None,
         model="DeepSeek-V4-Flash",
+        max_retries=2,
     ):
         self.llm = OpenAI(
             api_key=api_key or os.getenv("API_KEY"),
             base_url=base_url or os.getenv("API_URL"),
         )
         self.model = model
+        self.max_retries = max(0, int(max_retries))
 
     def extract(self, vlm_output):
         result = self.extract_result(vlm_output)
@@ -28,37 +30,40 @@ class ProblemExtractor:
 
     def extract_result(self, vlm_output):
         source = normalize_vlm_source(vlm_output)
-        extracted = normalize_extracted_problem(self._ask_llm(source))
-        if not is_extracted_complete(extracted):
-            repaired = normalize_extracted_problem(self._repair_with_feedback(source, extracted))
-            if is_extracted_complete(repaired) or len(get_missing_fields(repaired)) <= len(get_missing_fields(extracted)):
-                extracted = repaired
+        attempts = []
+        previous = None
+        last_result = None
+        for attempt in range(1, self.max_retries + 2):
+            try:
+                if previous is None:
+                    response = self._ask_llm(source)
+                else:
+                    response = self._repair_with_feedback(source, previous)
+                extracted = normalize_extracted_problem(response)
+            except Exception as exc:
+                extracted = {
+                    "type": "unsupported",
+                    "complete": False,
+                    "missing_fields": ["valid_json"],
+                    "ambiguous_fields": [],
+                    "error": str(exc),
+                }
 
-        problem = normalize_latex_noise(
-            strip_latex_output(extracted.get("problem") or extracted.get("extracted_latex") or "")
-        )
-        missing_fields = get_missing_fields(extracted)
-        ambiguous_fields = get_ambiguous_fields(extracted)
-        if not problem and "problem" not in missing_fields:
-            missing_fields.append("problem")
-        complete = is_truthy_complete(extracted.get("complete")) and bool(problem) and not missing_fields and not ambiguous_fields
-        return {
-            "type": extracted.get("type") or "unsupported",
-            "problem": problem if complete else "",
-            "partial_problem": problem,
-            "complete": complete,
-            "missing_fields": missing_fields,
-            "ambiguous_fields": ambiguous_fields,
-            "confidence": extracted.get("confidence"),
-            "raw": extracted,
-            "validation": {
-                "ok": complete,
-                "source": "llm_self_report",
-                "missing_fields": missing_fields,
-                "ambiguous_fields": ambiguous_fields,
-            },
-            "source": source,
-        }
+            result = build_extraction_result(extracted, source, attempt)
+            attempts.append(
+                {
+                    "attempt": attempt,
+                    "complete": result["complete"],
+                    "missing_fields": list(result["missing_fields"]),
+                    "ambiguous_fields": list(result["ambiguous_fields"]),
+                }
+            )
+            result["attempts"] = attempts
+            if result["complete"]:
+                return result
+            previous = result
+            last_result = result
+        return last_result
 
     def _ask_llm(self, source):
         prompt = build_extraction_prompt(source)
@@ -71,19 +76,15 @@ class ProblemExtractor:
         return load_json_from_llm(res.choices[0].message.content)
 
     def _repair_with_feedback(self, source, extracted):
+        previous_json = extracted.get("raw", extracted)
+        missing = extracted.get("missing_fields", [])
+        ambiguous = extracted.get("ambiguous_fields", [])
         prompt = f"""
-You are repairing the problem-extraction layer output.
-
-Return ONLY valid JSON using the same schema as before.
-Do not solve the problem and invent missing information.
-Recover missing manifold, curve, surface, region, bound, text condition, or
-parameter condition from the original VLM output if present.
-For a manifold integral, if only a curve/surface equation is given and no
-subset is stated, treat it as the whole curve/surface. Do not mark bounds
-missing for that reason; convergence is handled later.
-If the previous JSON marked information as missing but the original VLM output contains it,
-move that information into problem, domain, region, bounds, or conditions as appropriate.
-If all required information is present, set complete=true, missing_fields=[], and ambiguous_fields=[].
+Repair the integral extraction JSON.
+Return ONLY valid JSON with the same schema. Do not solve or invent data.
+Fix these fields using only visible input: missing={missing}, ambiguous={ambiguous}.
+For area, arc length, or volume without an explicit scalar integrand, use "1".
+If valid, set complete=true and clear both field lists.
 
 Original VLM output:
 Image: {source["image"]}
@@ -98,7 +99,7 @@ Raw VLM output:
 {source["raw_text"]}
 
 Previous JSON:
-{extracted}
+{previous_json}
 """
 
         res = self.llm.chat.completions.create(
@@ -109,16 +110,45 @@ Previous JSON:
         return load_json_from_llm(res.choices[0].message.content)
 
 
+def build_extraction_result(extracted, source, attempt=1):
+    extracted = normalize_extracted_problem(extracted)
+    validation = validate_extracted_problem(extracted)
+    problem = validation["problem"]
+    complete = validation["ok"]
+    return {
+        "type": extracted.get("type") or "unsupported",
+        "problem": problem if complete else "",
+        "partial_problem": problem,
+        "integrand": extracted.get("integrand"),
+        "variables": list(extracted.get("variables") or []),
+        "bounds": extracted.get("bounds"),
+        "raw_differential": extracted.get("raw_differential"),
+        "normalized_measure": extracted.get("normalized_measure"),
+        "dimension": extracted.get("dimension"),
+        "domain_symbol": extracted.get("domain_symbol"),
+        "domain": extracted.get("domain"),
+        "region": extracted.get("region"),
+        "conditions": list(extracted.get("conditions") or []),
+        "complete": complete,
+        "missing_fields": validation["missing_fields"],
+        "ambiguous_fields": validation["ambiguous_fields"],
+        "confidence": extracted.get("confidence"),
+        "attempt": attempt,
+        "raw": extracted,
+        "validation": validation,
+        "source": source,
+    }
+
+
 def build_extraction_prompt(source):
     return rf"""
 Extract one complete integral problem from VLM output.
-Return ONLY valid JSON. Do not solve, parameterize, or infer invisible data.
-Use both LaTeX and text; preserve all visible conditions.
-The "problem" field must be a TeX text fragment for direct insertion into a
-LaTeX document body. Use English prose. Use inline math \( ... \) for formulas.
-Do not use $...$, \[...\], or Chinese text in "problem".
-Because this is JSON, escape every LaTeX backslash as "\\". For example, write
-"\\(\\int_C e^y\\,ds\\)" in JSON, not "\(\int_C e^y\,ds\)".
+Return ONLY valid JSON. Do not solve, parameterize, or invent invisible data.
+Use both LaTeX and text. Preserve all visible conditions.
+
+"problem" must be an English TeX text fragment for direct insertion into a
+LaTeX document body. Use inline math \( ... \). Do not use $...$ or \[...\].
+Escape LaTeX backslashes for JSON.
 
 Schema:
 {{
@@ -126,10 +156,10 @@ Schema:
   "problem": "complete problem as English TeX text with inline math",
   "integrand": "... or null",
   "variables": ["x"],
-  "bounds": "... or null",
+  "bounds": "structured variable/lower/upper bounds or null",
   "raw_differential": "dx | dy | ds | dS | dA | dV | ...",
   "normalized_measure": "ordinary | planar_area | volume | arc_length | surface_area | unknown",
-  "dimension": "1 | 2 | null",
+  "dimension": "positive integer or null",
   "domain_symbol": "C | S | D | R | ... or null",
   "domain": "full curve/surface/region description, or null",
   "region": "... or null",
@@ -144,11 +174,13 @@ Required:
 - indefinite_integral: problem, integrand, variables.
 - definite_integral: problem, integrand, variables, bounds.
 - multiple_integral: problem, integrand, variables, region or bounds.
-- manifold_integral_scalar: problem, integrand, dimension, measure, domain.
-
-- If a curve/surface equation is given without a subset, use the whole curve/surface by default. Do not mark bounds missing; divergence is handled later.
-
-If required visible information is absent, set complete=false and list missing_fields.
+- manifold_integral_scalar: problem, integrand, dimension, normalized_measure, domain.
+- For manifold_integral_scalar, curve and surface are both manifolds.
+- If the problem asks for area, arc length, or volume, usually classify it as
+  manifold_integral_scalar and use integrand "1" when none is explicit.
+- If a curve/surface has no stated subset, use the whole curve/surface by default.
+  Do not mark bounds missing for that reason.
+- If required visible information is absent, set complete=false and list missing_fields.
 
 VLM output:
 Image: {source["image"]}
@@ -216,13 +248,77 @@ def normalize_vlm_source(vlm_output):
 
 
 def is_extracted_complete(extracted):
-    problem = strip_latex_output(extracted.get("problem") or extracted.get("extracted_latex") or "")
-    return (
-        is_truthy_complete(extracted.get("complete"))
-        and bool(problem.strip())
-        and not get_missing_fields(extracted)
-        and not get_ambiguous_fields(extracted)
+    return validate_extracted_problem(normalize_extracted_problem(extracted))["ok"]
+
+
+def validate_extracted_problem(extracted):
+    problem = normalize_latex_noise(
+        strip_latex_output(extracted.get("problem") or extracted.get("extracted_latex") or "")
     )
+    problem_type = extracted.get("type") or "unsupported"
+    missing = [
+        field
+        for field in get_missing_fields(extracted)
+        if not is_reported_field_present(extracted, field)
+    ]
+
+    if not problem:
+        missing.append("problem")
+    if problem_type in {
+        "indefinite_integral",
+        "definite_integral",
+        "multiple_integral",
+        "manifold_integral_scalar",
+    } and not extracted.get("integrand"):
+        missing.append("integrand")
+    if problem_type in {"indefinite_integral", "definite_integral", "multiple_integral"}:
+        if not extracted.get("variables"):
+            missing.append("variables")
+    if problem_type == "definite_integral" and not extracted.get("bounds"):
+        missing.append("bounds")
+    if problem_type == "multiple_integral" and not (
+        extracted.get("bounds") or extracted.get("region")
+    ):
+        missing.append("bounds_or_region")
+    if problem_type == "manifold_integral_scalar":
+        if not extracted.get("dimension"):
+            missing.append("dimension")
+        if extracted.get("normalized_measure") in {None, "", "unknown"}:
+            missing.append("normalized_measure")
+        if not extracted.get("domain"):
+            missing.append("domain")
+
+    missing = list(dict.fromkeys(missing))
+    ambiguous = list(dict.fromkeys(get_ambiguous_fields(extracted)))
+    ok = (
+        is_truthy_complete(extracted.get("complete"))
+        and not missing
+        and not ambiguous
+    )
+    return {
+        "ok": ok,
+        "source": "local_schema_validation",
+        "problem": problem,
+        "missing_fields": missing,
+        "ambiguous_fields": ambiguous,
+    }
+
+
+def is_reported_field_present(extracted, field):
+    aliases = {
+        "problem": ("problem", "extracted_latex"),
+        "integrand": ("integrand",),
+        "variables": ("variables",),
+        "bounds": ("bounds",),
+        "region": ("region",),
+        "bounds_or_region": ("bounds", "region"),
+        "domain": ("domain",),
+        "dimension": ("dimension",),
+        "measure": ("normalized_measure",),
+        "normalized_measure": ("normalized_measure",),
+    }
+    keys = aliases.get(str(field))
+    return bool(keys and any(extracted.get(key) for key in keys))
 
 
 def is_truthy_complete(value):
@@ -256,6 +352,10 @@ def normalize_field_list(value):
 def normalize_extracted_problem(extracted):
     extracted = dict(extracted or {})
     problem_type = extracted.get("type")
+    extracted["variables"] = normalize_field_list(extracted.get("variables"))
+    extracted["conditions"] = normalize_field_list(extracted.get("conditions"))
+    if not extracted.get("normalized_measure") and extracted.get("measure"):
+        extracted["normalized_measure"] = extracted["measure"]
 
     if problem_type == "line_integral_scalar":
         extracted["type"] = "manifold_integral_scalar"
@@ -269,13 +369,26 @@ def normalize_extracted_problem(extracted):
         extracted.setdefault("domain", extracted.get("surface"))
     if extracted.get("type") == "manifold_integral_scalar":
         if not extracted.get("domain"):
-            extracted["domain"] = extracted.get("curve") or extracted.get("surface")
+            extracted["domain"] = (
+                extracted.get("curve")
+                or extracted.get("surface")
+                or extracted.get("region")
+            )
+        measure = str(extracted.get("normalized_measure") or "")
+        if not extracted.get("integrand") and measure in {
+            "planar_area",
+            "volume",
+            "arc_length",
+            "surface_area",
+        }:
+            extracted["integrand"] = "1"
         if not extracted.get("dimension"):
-            measure = str(extracted.get("normalized_measure") or "")
             raw = str(extracted.get("raw_differential") or "")
             if measure in {"arc_length", "line_measure"} or raw.replace(" ", "") in {"ds", "dl", "d\\ell"}:
                 extracted["dimension"] = 1
-            elif measure in {"surface_area", "surface_measure"} or raw.replace(" ", "") in {"dS", "dA", "d\\sigma"}:
+            elif measure in {"planar_area", "surface_area", "surface_measure"} or raw.replace(" ", "") in {"dS", "dA", "d\\sigma"}:
                 extracted["dimension"] = 2
+            elif measure == "volume" or raw.replace(" ", "") == "dV":
+                extracted["dimension"] = 3
 
     return extracted

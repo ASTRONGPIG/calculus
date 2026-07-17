@@ -1,12 +1,32 @@
 import multiprocessing as mp
 import traceback
 
+import sympy as sp
+from sympy.parsing.sympy_parser import (
+    convert_xor,
+    implicit_multiplication_application,
+    parse_expr,
+    standard_transformations,
+)
+
 from ..common import load_json_from_llm
-from .line_integral import solve_line_integral_scalar
-from .multiple_integral import solve_multiple_integral
-from .result_simplifier import simplify_result
-from .surface_integral import solve_surface_integral_scalar
-from .strategy_normalizer import normalize_strategy
+
+
+EXPRESSION_ALIASES = {
+    "arccos": sp.acos,
+    "arcsin": sp.asin,
+    "arctan": sp.atan,
+    "arccosh": sp.acosh,
+    "arcsinh": sp.asinh,
+    "arctanh": sp.atanh,
+    "ln": sp.log,
+    "e": sp.E,
+}
+
+TRANSFORMATIONS = standard_transformations + (
+    implicit_multiplication_application,
+    convert_xor,
+)
 
 
 def _solve_worker(parsed, queue):
@@ -53,23 +73,16 @@ class IntegralSolver:
     def _solve(self, parsed):
         data = load_json_from_llm(parsed)
         self._validate_model(data)
-        data = normalize_strategy(data)
-
-        integral_type = data.get("type", "multiple_integral")
-        if integral_type == "line_integral_scalar":
-            return simplify_result(solve_line_integral_scalar(data))
-        if integral_type == "surface_integral_scalar":
-            return simplify_result(solve_surface_integral_scalar(data))
-        if integral_type in {"multiple_integral", "definite_integral", "indefinite_integral"}:
-            return simplify_result(solve_multiple_integral(data))
-
-        raise ValueError(f"Unsupported integral type: {integral_type}")
+        return simplify_result(solve_multiple_integral(data))
 
     @staticmethod
     def _validate_model(data):
-        if data.get("type") == "unsupported":
+        integral_type = data.get("type")
+        if integral_type == "unsupported":
             reason = "; ".join(data.get("missing_info") or ["unsupported problem"])
             raise ValueError(f"Unsupported problem: {reason}")
+        if integral_type != "multiple_integral":
+            raise ValueError(f"Unsupported calculation input type: {integral_type}")
 
         confidence = data.get("confidence")
         if confidence is not None and float(confidence) < 0.6:
@@ -78,3 +91,123 @@ class IntegralSolver:
         missing_info = data.get("missing_info") or []
         if missing_info:
             raise ValueError("Missing information: " + "; ".join(map(str, missing_info)))
+
+        if not data.get("integrand"):
+            raise ValueError("Missing information: integrand")
+        if not data.get("integrals"):
+            raise ValueError("Missing information: integrals")
+
+
+def solve_multiple_integral(data):
+    integrals = data["integrals"]
+    symbols = {
+        item["variable"]: sp.Symbol(item["variable"])
+        for item in integrals
+    }
+    expr = parse_expression(data["integrand"], symbols)
+
+    limits = []
+    for item in integrals:
+        variable = symbols[item["variable"]]
+        lower = item.get("lower")
+        upper = item.get("upper")
+
+        if lower is None and upper is None:
+            limits.append(variable)
+        elif lower is not None and upper is not None:
+            limits.append(
+                (
+                    variable,
+                    parse_bound(lower, symbols),
+                    parse_bound(upper, symbols),
+                )
+            )
+        else:
+            raise ValueError(
+                f"Integral for {item['variable']} must have both bounds or no bounds."
+            )
+
+    return sp.integrate(expr, *limits)
+
+
+def parse_expression(value, symbols=None):
+    local_dict = {**EXPRESSION_ALIASES, **(symbols or {})}
+    return parse_expr(
+        str(value),
+        local_dict=local_dict,
+        transformations=TRANSFORMATIONS,
+    )
+
+
+def parse_bound(value, symbols):
+    if value == "-inf":
+        return -sp.oo
+    if value == "inf":
+        return sp.oo
+    return parse_expression(value, symbols)
+
+
+def simplify_result(result):
+    evaluated = sp.sympify(result).doit()
+    _ensure_fully_evaluated(evaluated)
+
+    candidates = _build_candidates(evaluated)
+    simplified = min(candidates, key=_complexity_score)
+    simplified = _rewrite_inverse_hyperbolic(simplified)
+    simplified = sp.factor_terms(simplified)
+
+    _ensure_fully_evaluated(simplified)
+    return simplified
+
+
+def _build_candidates(expression):
+    candidates = [expression]
+    simplified = _try_transform(sp.simplify, expression)
+    candidates.extend([simplified, _try_transform(sp.trigsimp, simplified)])
+
+    for candidate in tuple(candidates):
+        candidates.extend(
+            [
+                _try_transform(sp.factor_terms, candidate),
+                _try_transform(sp.together, candidate),
+                _try_transform(sp.cancel, candidate),
+                _try_transform(sp.radsimp, candidate),
+                _try_transform(sp.powsimp, candidate),
+                _collect_functions(candidate),
+            ]
+        )
+
+    return list(dict.fromkeys(candidates))
+
+
+def _collect_functions(expression):
+    functions = sorted(expression.atoms(sp.Function), key=sp.default_sort_key)
+    if not functions:
+        return expression
+    return _try_transform(lambda value: sp.collect(value, functions), expression)
+
+
+def _try_transform(transform, expression):
+    try:
+        return transform(expression)
+    except (NotImplementedError, TypeError, ValueError, ZeroDivisionError):
+        return expression
+
+
+def _complexity_score(expression):
+    operation_count = int(sp.count_ops(expression, visual=False))
+    text_length = len(sp.sstr(expression))
+    return operation_count, text_length
+
+
+def _rewrite_inverse_hyperbolic(expression):
+    inverse_hyperbolic = {sp.asinh, sp.acosh, sp.atanh}
+    return expression.replace(
+        lambda node: node.func in inverse_hyperbolic,
+        lambda node: node.rewrite(sp.log),
+    )
+
+
+def _ensure_fully_evaluated(expression):
+    if expression.has(sp.Integral):
+        raise ValueError("SymPy could not fully evaluate this integral.")

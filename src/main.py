@@ -19,10 +19,10 @@ def build_vlm_layer(
 
 
 def run(image_path):
-    from .calculator import IntegralCalculator
+    from .pipeline import IntegralPipeline
 
-    calculator = IntegralCalculator()
-    return calculator.calculate(image_path)
+    pipeline = IntegralPipeline()
+    return pipeline.calculate(image_path)
 
 
 def _select_images(image_paths, indices=None):
@@ -66,8 +66,6 @@ def run_batch(
     input_path="images",
     output_tex="output.tex",
     indices=None,
-    votes=1,
-    workers=1,
     write_output=True,
     qwen_vl_model_path=None,
     qwen_vl_max_new_tokens=512,
@@ -75,32 +73,24 @@ def run_batch(
     image_paths = collect_images(input_path)
     if not image_paths:
         raise FileNotFoundError(f"No image files found in {input_path!r}.")
-    if votes < 1:
-        raise ValueError("votes must be greater than or equal to 1.")
-    if workers < 1:
-        raise ValueError("workers must be greater than or equal to 1.")
-
     selected_images, selected_indices = _select_images(image_paths, indices)
     print(f"Found {len(image_paths)} image(s).")
     print(_describe_selection(len(image_paths), list(indices or [])))
-    print(f"Votes per image: {votes}; workers: {workers}.")
     if not write_output:
         print("Solve only: tex/pdf output disabled.")
 
-    from .calculator import IntegralCalculator
+    from .pipeline import IntegralPipeline
 
     vlm_layer = build_vlm_layer(
         qwen_vl_model_path=qwen_vl_model_path,
         qwen_vl_max_new_tokens=qwen_vl_max_new_tokens,
     )
     print("Image-to-text engine: qwen-vl.")
-    calculator = IntegralCalculator(vlm_layer=vlm_layer)
-    return calculator.calculate_batch(
+    pipeline = IntegralPipeline(vlm_layer=vlm_layer)
+    return pipeline.calculate_batch(
         selected_images,
         output_tex=output_tex,
         indices=selected_indices,
-        votes=votes,
-        workers=workers,
         write_output=write_output,
     )
 

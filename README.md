@@ -1,20 +1,24 @@
 # Integral VLM Calculator
 
-A small batch integral calculator. It reads images from `images/`, uses local `Qwen2.5-VL-3B-Instruct` on GPU to transcribe formulas and visible problem text, extracts the problem with an LLM, optionally parameterizes manifold integrals, solves with SymPy, and writes results to `output.pdf`.
+A small batch integral calculator. It reads images from `images/`, uses local `Qwen2.5-VL-3B-Instruct` on GPU to transcribe formulas and visible problem text, extracts the problem with an LLM, optionally parameterizes manifold integrals, models them as ordinary integrals, solves with SymPy, and writes results to `output.pdf`.
 
 ## Structure
 
 ```text
 main.py              Thin command-line entry point
 src/main.py          App entry functions
-src/calculator.py    Batch workflow
+src/pipeline.py      Global workflow for all layers and output
 src/vlm/             Local Qwen2.5-VL image-to-text layer
 src/problem_extraction/
                     LLM problem-extraction layer
 src/parameterization/
                     Manifold integral parameterization layer
-src/modeling/        LLM modeling parser
+src/parameterization/tools/
+                    Local parameterization tools, one method per file
+src/modeling/        Deterministic modeling and Gram-matrix standardization
 src/calculation/     SymPy calculation layer
+src/calculation/solver.py
+                    Final integral solver
 src/output/          output.tex / output.pdf writer
 src/common/          Shared JSON parsing and image collection helpers
 images/              Input images
@@ -74,12 +78,6 @@ Run the full calculation without writing tex/pdf:
 python main.py 18 19 --solve-only
 ```
 
-Use majority voting for unstable LLM parsing:
-
-```powershell
-python main.py 18 --votes 5 --workers 3
-```
-
 The default local VLM path is:
 
 ```text
@@ -96,10 +94,11 @@ python main.py --vlm-only --qwen-vl-model-path "E:\AI\Models\Qwen2.5-VL-3B-Instr
 
 ```text
 image
+  -> src/pipeline.py
   -> VLM image-to-text
   -> denoise / extract problem
   -> parameterize selected problems
-  -> model as computable JSON
+  -> deterministic modeling as ordinary integral JSON
   -> SymPy calculation
   -> terminal / PDF output
 ```
@@ -107,24 +106,31 @@ image
 Layer responsibilities:
 
 ```text
+src/pipeline.py
+  Coordinates all layers, batch error handling, terminal logs, and PDF output.
+
 src/vlm/
   Reads an image and returns latex, text, and raw_text.
   It does not classify, extract, parameterize, or solve.
 
 src/problem_extraction/
   Uses latex + text from the VLM layer to extract the complete problem.
-  The LLM returns type, problem, complete, missing_fields, and ambiguous_fields.
-  Local code only checks the JSON-level completion report; it does not judge domain semantics.
+  Returns structured problem JSON with both printable text and calculation fields.
+  Local schema validation retries failed extraction up to three total attempts.
 
 src/parameterization/
   Parameterizes manifold_integral_scalar problems.
   Ordinary one-variable and multiple integrals pass through unchanged.
 
 src/modeling/
-  Converts the extracted or parameterized problem into computable JSON.
+  Does not call an LLM.
+  Converts structured ordinary integrals directly into multiple_integral JSON.
+  Converts parameterized manifold integrals with the Gram determinant factor.
 
 src/calculation/
-  Dispatches JSON by type, computes with SymPy, enforces timeout, and simplifies.
+  Uses solver.py to compute the final integral with SymPy.
+  Input is the fourth-layer structured multiple_integral JSON.
+  It enforces timeout and simplifies the result.
 
 src/output/
   Writes terminal/PDF-oriented output. Batch PDFs include both problem and answer.
@@ -140,14 +146,67 @@ manifold_integral_scalar
 unsupported
 ```
 
-Calculation-layer JSON types:
+Layer output data shapes:
+
+Second layer, `src/problem_extraction/`:
+
+```json
+{
+  "type": "indefinite_integral | definite_integral | multiple_integral | manifold_integral_scalar | unsupported",
+  "problem": "TeX text fragment for output",
+  "integrand": "python/sympy expression or null",
+  "variables": ["x"],
+  "bounds": "structured bounds or null",
+  "region": "structured region or null",
+  "domain": "manifold/domain description or null",
+  "complete": true,
+  "missing_fields": [],
+  "ambiguous_fields": []
+}
+```
+
+Third layer, `src/parameterization/`:
+
+```json
+{
+  "requires_parameterization": true,
+  "method": "tool | explicit | unsupported",
+  "tool": "line_segment or null",
+  "dimension": 1,
+  "coordinate_count": 2,
+  "parameterization": {
+    "parameters": ["t"],
+    "components": {"x": "t", "y": "t**2"},
+    "bounds": [{"variable": "t", "lower": "0", "upper": "1"}]
+  },
+  "missing_fields": []
+}
+```
+
+Fourth layer, `src/modeling/`:
+
+```json
+{
+  "type": "multiple_integral",
+  "strategy": "direct | gram_manifold",
+  "integrand": "python/sympy expression",
+  "integrals": [
+    {"variable": "x", "lower": "0", "upper": "1"}
+  ],
+  "missing_info": []
+}
+```
+
+Modeling/calculation JSON types:
 
 ```text
 multiple_integral
-line_integral_scalar
-surface_integral_scalar
 unsupported
 ```
+
+For parameterized manifold integrals, the modeling layer substitutes the
+parameterization into the integrand and multiplies by
+`sqrt(det(J.T * J))`, where `J` is the Jacobian of the parameterization.
 
 ## Notes
 

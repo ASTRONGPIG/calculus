@@ -23,18 +23,6 @@ def parse_args():
         help="Output tex path. latexmk will generate the matching PDF.",
     )
     parser.add_argument(
-        "--votes",
-        type=int,
-        default=1,
-        help="LLM parse/solve attempts per image. Majority answer is used.",
-    )
-    parser.add_argument(
-        "--workers",
-        type=int,
-        default=1,
-        help="Maximum parallel LLM attempts per image.",
-    )
-    parser.add_argument(
         "--vlm-only",
         action="store_true",
         help="Run only the first image-to-text layer. Skip LLM, SymPy, and PDF output.",
@@ -110,8 +98,6 @@ if __name__ == "__main__":
             args.input,
             args.output,
             indices=args.indices,
-            votes=args.votes,
-            workers=args.workers,
             write_output=not args.solve_only,
             qwen_vl_model_path=args.qwen_vl_model_path,
             qwen_vl_max_new_tokens=args.qwen_vl_max_new_tokens,

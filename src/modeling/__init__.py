@@ -1,3 +1,3 @@
-from .parser import LatexIntegralParser
+from .standardizer import model_problem
 
-__all__ = ["LatexIntegralParser"]
+__all__ = ["model_problem"]

@@ -1,5 +1,7 @@
 from ..vlm import QwenVLLayer
 from ..problem_extraction import ProblemExtractor
+from ..problem_extraction.formatting import format_extraction_json
+from .formatting import format_parameterization_report
 from .parameterizer import ParameterizationLayer
 
 
@@ -22,7 +24,8 @@ def run_parameterization_only(image_paths, indices=None, vlm_layer=None):
 
         print("\n[2] Extracted Problem:")
         extracted = extractor.extract_result(vlm_result)
-        print("Type:", extracted["type"])
+        print("Structured JSON:")
+        print(format_extraction_json(extracted))
         if not extracted["complete"]:
             print("Problem: <incomplete>")
             if extracted["partial_problem"]:
@@ -33,20 +36,16 @@ def run_parameterization_only(image_paths, indices=None, vlm_layer=None):
             results.append({"index": index, "complete": False, "extracted": extracted})
             continue
 
-        print("Problem:")
-        print(extracted["problem"])
-
         print("\n[3] Parameterization:")
         parameterized = parameterizer.parameterize(extracted)
         if not parameterized["requires_parameterization"]:
             print("Direct: no parameterization needed")
         elif parameterized["missing_fields"]:
             print("Parameterization: <incomplete>")
+            print(format_parameterization_report(parameterized))
             print("Missing fields:", ", ".join(parameterized["missing_fields"]))
         else:
-            print("Modeling problem:")
-            print(parameterized["modeling_problem"])
-            print("Parameterization:", parameterized["parameterization"])
+            print(format_parameterization_report(parameterized))
 
         results.append(
             {

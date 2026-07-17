@@ -31,10 +31,14 @@ class VLMInterfaceTests(unittest.TestCase):
         self.assertEqual(source["latex"], r"\int_C xy\,ds")
         self.assertIn("upper half", source["text"])
 
-    def test_extraction_completion_trusts_llm_domain(self):
+    def test_extraction_completion_checks_structured_manifold_fields(self):
         extracted = {
             "type": "manifold_integral_scalar",
             "problem": r"\int_C xy\,ds,\ C \text{ is the upper half of the unit circle}",
+            "integrand": "x*y",
+            "variables": ["x", "y"],
+            "normalized_measure": "arc_length",
+            "dimension": 1,
             "domain": "upper half of the unit circle",
             "complete": True,
             "missing_fields": [],

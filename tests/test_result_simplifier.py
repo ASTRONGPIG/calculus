@@ -2,7 +2,7 @@ import unittest
 
 import sympy as sp
 
-from src.calculation.result_simplifier import simplify_result
+from src.calculation import simplify_result
 
 
 class ResultSimplifierTests(unittest.TestCase):

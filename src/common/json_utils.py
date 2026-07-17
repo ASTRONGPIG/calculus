@@ -2,6 +2,10 @@ import json
 import re
 
 
+def format_json(value):
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+
+
 def load_json_from_llm(parsed):
     if isinstance(parsed, dict):
         return parsed

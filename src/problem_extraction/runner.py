@@ -1,4 +1,5 @@
 from .extractor import ProblemExtractor
+from .formatting import format_extraction_json
 from ..vlm import QwenVLLayer
 
 
@@ -20,7 +21,8 @@ def run_extract_only(image_paths, indices=None, vlm_layer=None):
 
         print("\n[2] Extracted Problem:")
         extracted = extractor.extract_result(vlm_result)
-        print("Type:", extracted["type"])
+        print("Structured JSON:")
+        print(format_extraction_json(extracted))
         if extracted["complete"]:
             print("Problem:")
             print(extracted["problem"])
@@ -43,10 +45,19 @@ def run_extract_only(image_paths, indices=None, vlm_layer=None):
                 "type": extracted["type"],
                 "problem": extracted["problem"],
                 "partial_problem": extracted["partial_problem"],
+                "integrand": extracted["integrand"],
+                "variables": extracted["variables"],
+                "bounds": extracted["bounds"],
+                "normalized_measure": extracted["normalized_measure"],
+                "dimension": extracted["dimension"],
+                "domain": extracted["domain"],
+                "region": extracted["region"],
                 "complete": extracted["complete"],
                 "missing_fields": extracted["missing_fields"],
                 "ambiguous_fields": extracted["ambiguous_fields"],
                 "confidence": extracted["confidence"],
+                "attempt": extracted["attempt"],
+                "attempts": extracted["attempts"],
                 "vlm_warnings": vlm_result.get("warnings", []),
             }
         )
