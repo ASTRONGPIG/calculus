@@ -12,7 +12,6 @@ class ModelingStandardizerTests(unittest.TestCase):
                 "type": "indefinite_integral",
                 "integrand": "x^3",
                 "variables": ["x"],
-                "confidence": 0.8,
             }
         )
 
@@ -32,18 +31,42 @@ class ModelingStandardizerTests(unittest.TestCase):
 
         self.assertEqual(result["integrals"], [{"variable": "x", "lower": "0", "upper": "pi"}])
 
+    def test_orders_dependent_radial_bound_before_angular_bound(self):
+        extracted = {
+            "type": "manifold_integral_scalar",
+            "integrand": "1",
+        }
+        parameterized = {
+            "requires_parameterization": True,
+            "dimension": 2,
+            "coordinate_count": 2,
+            "parameterization": {
+                "parameters": ["r", "theta"],
+                "components": {"x": "r*cos(theta)", "y": "r*sin(theta)"},
+                "bounds": [
+                    {"variable": "theta", "lower": "0", "upper": "pi/2"},
+                    {"variable": "r", "lower": "0", "upper": "3*sin(theta)"},
+                ],
+            },
+        }
+
+        result = model_problem(extracted, parameterized)
+
+        self.assertEqual(
+            [item["variable"] for item in result["integrals"]],
+            ["r", "theta"],
+        )
+
     def test_models_manifold_integral_with_gram_factor(self):
         result = model_problem(
             {
                 "type": "manifold_integral_scalar",
                 "integrand": "x",
-                "confidence": 0.9,
             },
             {
                 "requires_parameterization": True,
                 "dimension": 1,
                 "coordinate_count": 2,
-                "confidence": 0.9,
                 "parameterization": {
                     "parameters": ["t"],
                     "components": {"x": "t", "y": "t^2"},

@@ -5,12 +5,14 @@ from src.parameterization.parameterizer import (
     _coordinate_count,
     _is_usable_tool_call,
     _manifold_dimension_from_parameters,
-    _missing_parameterization_detail_fields,
-    _missing_parameterization_fields,
-    _normalize_parameterization,
     _parameterization_method,
     _parameterization_dimension,
     build_parameterization_prompt,
+)
+from src.parameterization.validation import (
+    missing_parameterization_detail_fields,
+    missing_parameterization_fields,
+    normalize_parameterization,
 )
 from src.parameterization.formatting import format_parameterization_report
 from src.parameterization.tools import apply_layer_parameterization_tool, build_modeling_problem
@@ -24,7 +26,10 @@ class FakeParameterizationLayer(ParameterizationLayer):
 
     def _ask_llm(self, extracted, previous=None):
         self.calls += 1
-        return self.outputs.pop(0)
+        output = self.outputs.pop(0)
+        if isinstance(output, Exception):
+            raise output
+        return output
 
 
 def sample_extracted_problem():
@@ -37,6 +42,13 @@ def sample_extracted_problem():
 
 
 class ParameterizationPromptTests(unittest.TestCase):
+    def test_prompt_requires_sympy_components_and_bounds(self):
+        prompt = build_parameterization_prompt(sample_extracted_problem())
+
+        self.assertIn("Python/SymPy syntax in components and bounds", prompt)
+        self.assertIn("Never use TeX forms", prompt)
+        self.assertNotIn("confidence", prompt.lower())
+
     def test_parameterization_retries_only_until_success(self):
         layer = FakeParameterizationLayer(
             [
@@ -74,6 +86,16 @@ class ParameterizationPromptTests(unittest.TestCase):
         self.assertEqual(result["attempt"], 3)
         self.assertEqual(result["missing_fields"], ["parameterization"])
 
+    def test_parameterization_exceptions_become_incomplete_results(self):
+        layer = FakeParameterizationLayer([ValueError("invalid JSON")] * 3)
+
+        result = layer.parameterize(sample_extracted_problem())
+
+        self.assertEqual(layer.calls, 3)
+        self.assertEqual(result["missing_fields"], ["valid_parameterization"])
+        self.assertEqual(result["error_type"], "ValueError")
+        self.assertEqual(result["error"], "invalid JSON")
+
     def test_prompt_exposes_tool_calls_not_inline_rules(self):
         extracted = {
             "type": "manifold_integral_scalar",
@@ -106,14 +128,14 @@ class ParameterizationPromptTests(unittest.TestCase):
             "missing_fields": [],
         }
 
-        self.assertEqual(_missing_parameterization_fields(result), [])
+        self.assertEqual(missing_parameterization_fields(result), [])
         self.assertEqual(_parameterization_dimension(result, {}), 1)
         self.assertEqual(_manifold_dimension_from_parameters(result), 1)
         self.assertEqual(_coordinate_count(result), 2)
 
     def test_normalize_parameterization_keeps_only_layer_fields(self):
         self.assertEqual(
-            _normalize_parameterization(
+            normalize_parameterization(
                 {
                     "parameters": ["t"],
                     "components": {"x": "t"},
@@ -189,6 +211,33 @@ class ParameterizationPromptTests(unittest.TestCase):
 
     def test_unsupported_tool_call_is_not_called(self):
         self.assertFalse(_is_usable_tool_call({"name": "unsupported"}))
+        self.assertFalse(_is_usable_tool_call({"name": "explicit"}))
+        self.assertFalse(_is_usable_tool_call({"name": "invented_tool"}))
+        self.assertTrue(_is_usable_tool_call({"name": "line_segment"}))
+
+    def test_explicit_tool_name_falls_back_to_explicit_parameterization(self):
+        layer = FakeParameterizationLayer(
+            [
+                {
+                    "method": "explicit",
+                    "parameterization_tool": {"name": "explicit", "args": {}},
+                    "dimension": 1,
+                    "coordinate_count": 2,
+                    "parameterization": {
+                        "parameters": ["t"],
+                        "components": {"x": "t", "y": "t**2"},
+                        "bounds": [{"variable": "t", "lower": "0", "upper": "1"}],
+                    },
+                    "missing_fields": [],
+                }
+            ]
+        )
+
+        result = layer.parameterize(sample_extracted_problem())
+
+        self.assertEqual(result["method"], "explicit")
+        self.assertEqual(result["missing_fields"], [])
+        self.assertIsNone(result["tool"])
 
     def test_parameterization_method_prefers_tool_when_tool_is_usable(self):
         self.assertEqual(
@@ -226,7 +275,7 @@ class ParameterizationPromptTests(unittest.TestCase):
             "missing_fields": [],
         }
 
-        self.assertEqual(_missing_parameterization_fields(result), [])
+        self.assertEqual(missing_parameterization_fields(result), [])
 
     def test_parameterization_detail_validation_catches_bad_bounds(self):
         parameterization = {
@@ -235,7 +284,10 @@ class ParameterizationPromptTests(unittest.TestCase):
             "bounds": [{"variable": "u", "lower": "0", "upper": "1"}],
         }
 
-        self.assertIn("bounds", _missing_parameterization_detail_fields(parameterization))
+        self.assertIn(
+            "bounds.variables",
+            missing_parameterization_detail_fields(parameterization),
+        )
 
     def test_parameterization_detail_validation_catches_bad_expression(self):
         parameterization = {
@@ -244,7 +296,10 @@ class ParameterizationPromptTests(unittest.TestCase):
             "bounds": [{"variable": "t", "lower": "0", "upper": "1"}],
         }
 
-        self.assertIn("expressions", _missing_parameterization_detail_fields(parameterization))
+        self.assertIn(
+            "components.x",
+            missing_parameterization_detail_fields(parameterization),
+        )
 
     def test_report_prints_dimension_components_and_bounds_on_separate_lines(self):
         report = format_parameterization_report(

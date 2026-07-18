@@ -41,12 +41,20 @@ class IntegralPipeline:
 
     def calculate(self, image_path, save_pdf=True, tex_path="output.tex"):
         item = self._calculate_image(image_path)
-        result = item["result"]
-        print("\n=== FINAL ANSWER ===")
-        print(result)
+        if item["success"]:
+            result = item["result"]
+            print("\n=== FINAL ANSWER ===")
+            print(result)
+            if save_pdf:
+                self.pdf_writer.save_pdf(result, tex_path)
+            return result
+
+        print("\n=== FINAL ERROR ===")
+        print(item["error"])
         if save_pdf:
-            self.pdf_writer.save_pdf(result, tex_path)
-        return result
+            item["index"] = 1
+            self.pdf_writer.save_batch_pdf([item], tex_path)
+        return item
 
     def calculate_batch(
         self,
@@ -117,7 +125,16 @@ class IntegralPipeline:
             print(format_parameterization_report(parameterized))
             if parameterized["missing_fields"]:
                 missing = ", ".join(parameterized["missing_fields"])
-                raise ValueError(f"Parameterization incomplete: {missing}")
+                error = parameterized.get("error") or f"Parameterization incomplete: {missing}"
+                error_type = parameterized.get("error_type") or "ParameterizationIncomplete"
+                print(f"Error result: {error_type}: {error}")
+                item.update(
+                    modeling_problem=parameterized.get("modeling_problem", ""),
+                    success=False,
+                    error_type=error_type,
+                    error=error,
+                )
+                return item
             parameterized_for_modeling = parameterized
             modeling_problem = parameterized.get("modeling_problem", "")
         else:

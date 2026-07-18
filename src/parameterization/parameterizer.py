@@ -3,8 +3,12 @@ import os
 from openai import OpenAI
 
 from ..common import load_json_from_llm
-from .tools import can_parse_parameterization
-from .tools import apply_layer_parameterization_tool, build_modeling_problem
+from .tools import (
+    apply_layer_parameterization_tool,
+    build_modeling_problem,
+    is_registered_parameterization_tool,
+)
+from .validation import validate_parameterization_result
 
 
 class ParameterizationLayer:
@@ -39,8 +43,11 @@ class ParameterizationLayer:
         max_attempts = self.max_retries + 1
         for attempt in range(1, max_attempts + 1):
             previous = attempt_records[-1] if attempt_records else None
-            result = self._ask_llm(extracted, previous=previous)
-            parameterized = _build_parameterized_result(extracted, result)
+            try:
+                result = self._ask_llm(extracted, previous=previous)
+                parameterized = _build_parameterized_result(extracted, result)
+            except Exception as exc:
+                parameterized = _failed_parameterization_result(extracted, exc)
             parameterized["attempt"] = attempt
             attempt_records.append(_attempt_record(parameterized))
             if not parameterized["missing_fields"]:
@@ -68,10 +75,7 @@ def _build_parameterized_result(extracted, result):
     if _is_usable_tool_call(tool):
         tool_result = apply_layer_parameterization_tool(tool)
         result = {**result, **tool_result}
-    result["parameterization"] = _normalize_parameterization(
-        result.get("parameterization")
-    )
-    missing = _missing_parameterization_fields(result)
+    result["parameterization"], missing = validate_parameterization_result(result)
     dimension = _parameterization_dimension(result, extracted)
     coordinate_count = _coordinate_count(result)
     modeling_problem = (
@@ -99,6 +103,24 @@ def _attempt_record(parameterized):
         "method": parameterized.get("method"),
         "tool": parameterized.get("tool"),
         "missing_fields": list(parameterized.get("missing_fields") or []),
+    }
+
+
+def _failed_parameterization_result(extracted, exc):
+    message = str(exc).strip() or type(exc).__name__
+    return {
+        "requires_parameterization": True,
+        "method": "unsupported",
+        "tool": None,
+        "dimension": extracted.get("dimension"),
+        "coordinate_count": None,
+        "problem": extracted.get("problem", ""),
+        "modeling_problem": "",
+        "parameterization": None,
+        "missing_fields": ["valid_parameterization"],
+        "error_type": type(exc).__name__,
+        "error": message,
+        "raw": {"error": message},
     }
 
 
@@ -134,8 +156,7 @@ JSON schema:
     "components": {{"x": "...", "y": "...", "z": "..."}},
     "bounds": [{{"variable": "t", "lower": "...", "upper": "..."}}]
   }},
-  "missing_fields": [],
-  "confidence": 0.0
+  "missing_fields": []
 }}
 
 Prefer method="tool" when a local tool exactly matches the geometry. If no tool
@@ -151,7 +172,8 @@ Tools:
 - graph_surface_unit_disk args: {{"z":"f(x,y)","radius":"1","radial_parameter":"r","angle_parameter":"theta"}}
 - sphere_surface args: {{"radius":"R","part":"full|upper","polar_parameter":"phi","angle_parameter":"theta"}}
 
-Use Python/SymPy-style expressions: sin(t), cos(t), sqrt(t), pi, t**2.
+Use Python/SymPy syntax in components and bounds: exp(t), sin(t), cos(t),
+sqrt(t), pi, and t**2. Never use TeX forms such as e^{{t}}, t^{{2}}, or \\frac.
 Use "-inf" and "inf" for unbounded whole curves/surfaces. If unsupported, do
 not return parameterization_tool or parameterization; set missing_fields.
 
@@ -159,48 +181,6 @@ Extraction result:
 {extracted}
 {feedback}
 """
-
-
-def _missing_parameterization_fields(result):
-    missing = list(result.get("missing_fields") or [])
-    if result.get("type") == "unsupported" or result.get("dimension") == "unsupported":
-        return list(dict.fromkeys(missing or ["parameterization"]))
-    parameterization = result.get("parameterization") or {}
-    if not parameterization:
-        missing.append("parameterization")
-        return list(dict.fromkeys(missing))
-    if not parameterization.get("components"):
-        missing.append("components")
-    if not parameterization.get("bounds"):
-        missing.append("bounds")
-    if _manifold_dimension_from_parameters(result) != _parameterization_dimension(result, {}):
-        missing.append("dimension")
-    missing.extend(_missing_parameterization_detail_fields(parameterization))
-    return list(dict.fromkeys(missing))
-
-
-def _missing_parameterization_detail_fields(parameterization):
-    missing = []
-    parameters = list(parameterization.get("parameters") or [])
-    components = parameterization.get("components") or {}
-    bounds = list(parameterization.get("bounds") or [])
-    bound_variables = [item.get("variable") for item in bounds if isinstance(item, dict)]
-
-    if parameters and sorted(bound_variables) != sorted(parameters):
-        missing.append("bounds")
-    if components and bounds and not can_parse_parameterization(parameterization):
-        missing.append("expressions")
-    return missing
-
-
-def _normalize_parameterization(parameterization):
-    if not parameterization:
-        return parameterization
-    return {
-        key: parameterization[key]
-        for key in ("parameters", "components", "bounds")
-        if key in parameterization
-    }
 
 
 def _parameterization_dimension(result, extracted):
@@ -243,7 +223,7 @@ def _is_usable_tool_call(tool):
     if not tool:
         return False
     name = _tool_name(tool)
-    return bool(name) and name not in {"unsupported", "none", "null"}
+    return is_registered_parameterization_tool(name)
 
 
 def _tool_name(tool):

@@ -12,7 +12,6 @@ class IntegralSolverTests(unittest.TestCase):
     def test_indefinite_integral_accepts_arctan_alias(self):
         modeled = {
             "type": "multiple_integral",
-            "confidence": 0.95,
             "missing_info": [],
             "integrand": "arctan(sqrt(x))",
             "integrals": [

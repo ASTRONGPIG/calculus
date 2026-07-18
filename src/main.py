@@ -183,5 +183,34 @@ def run_parameterization_only(
     )
 
 
+def run_modeling_only(
+    input_path="images",
+    indices=None,
+    qwen_vl_model_path=None,
+    qwen_vl_max_new_tokens=512,
+):
+    image_paths = collect_images(input_path)
+    if not image_paths:
+        raise FileNotFoundError(f"No image files found in {input_path!r}.")
+
+    selected_images, selected_indices = _select_images(image_paths, indices)
+    print(f"Found {len(image_paths)} image(s).")
+    print("VLM + extraction + parameterization + modeling only.")
+    print(_describe_selection(len(image_paths), list(indices or [])))
+
+    from .modeling.runner import run_modeling_only as run_modeling_only_images
+
+    vlm_layer = build_vlm_layer(
+        qwen_vl_model_path=qwen_vl_model_path,
+        qwen_vl_max_new_tokens=qwen_vl_max_new_tokens,
+    )
+    print("Image-to-text engine: qwen-vl.")
+    return run_modeling_only_images(
+        selected_images,
+        indices=selected_indices,
+        vlm_layer=vlm_layer,
+    )
+
+
 if __name__ == "__main__":
     run_batch("images")

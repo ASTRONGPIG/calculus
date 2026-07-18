@@ -38,6 +38,11 @@ def parse_args():
         help="Run image-to-text, problem extraction, and parameterization. Skip JSON modeling and calculation.",
     )
     parser.add_argument(
+        "--model-only",
+        action="store_true",
+        help="Run through deterministic modeling and print its structured JSON. Skip SymPy and PDF output.",
+    )
+    parser.add_argument(
         "--solve-only",
         action="store_true",
         help="Run the full calculation and print simplified answers without writing tex/pdf files.",
@@ -60,9 +65,18 @@ if __name__ == "__main__":
     args = parse_args()
     if len(args.indices) > 2:
         raise SystemExit("Use at most two positional numbers: start [end].")
-    selected_modes = [args.vlm_only, args.extract_only, args.param_only, args.solve_only]
+    selected_modes = [
+        args.vlm_only,
+        args.extract_only,
+        args.param_only,
+        args.model_only,
+        args.solve_only,
+    ]
     if sum(1 for enabled in selected_modes if enabled) > 1:
-        raise SystemExit("Use only one of --vlm-only, --extract-only, --param-only, or --solve-only.")
+        raise SystemExit(
+            "Use only one of --vlm-only, --extract-only, --param-only, "
+            "--model-only, or --solve-only."
+        )
 
     if args.vlm_only:
         from src.main import run_vlm_only
@@ -86,6 +100,15 @@ if __name__ == "__main__":
         from src.main import run_parameterization_only
 
         run_parameterization_only(
+            args.input,
+            indices=args.indices,
+            qwen_vl_model_path=args.qwen_vl_model_path,
+            qwen_vl_max_new_tokens=args.qwen_vl_max_new_tokens,
+        )
+    elif args.model_only:
+        from src.main import run_modeling_only
+
+        run_modeling_only(
             args.input,
             indices=args.indices,
             qwen_vl_model_path=args.qwen_vl_model_path,

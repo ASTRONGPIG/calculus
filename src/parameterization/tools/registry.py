@@ -1,7 +1,4 @@
-import sympy as sp
-
 from .circle_curve import build_layer as build_circle_curve_layer
-from .common import parse_expression
 from .graph_curve import build_layer as build_graph_curve_layer
 from .graph_surface import build_layer as build_graph_surface_layer
 from .graph_surface_unit_disk import build_layer as build_graph_surface_unit_disk_layer
@@ -17,6 +14,10 @@ LAYER_TOOLS = {
     "graph_surface_unit_disk": build_graph_surface_unit_disk_layer,
     "sphere_surface": build_sphere_surface_layer,
 }
+
+
+def is_registered_parameterization_tool(name):
+    return str(name or "").strip() in LAYER_TOOLS
 
 
 def apply_layer_parameterization_tool(tool_call):
@@ -46,23 +47,6 @@ def build_modeling_problem(problem, parameterization):
     if not details:
         return problem
     return f"{problem} Use parameterization {details}."
-
-
-def can_parse_parameterization(parameterization):
-    parameters = parameterization.get("parameters") or []
-    components = parameterization.get("components") or {}
-    bounds = parameterization.get("bounds") or []
-    symbols = {name: sp.Symbol(name) for name in parameters}
-
-    try:
-        for expression in components.values():
-            parse_expression(expression, symbols)
-        for item in bounds:
-            parse_expression(item["lower"], symbols)
-            parse_expression(item["upper"], symbols)
-    except Exception:
-        return False
-    return True
 
 
 def _format_parameterization(parameterization):

@@ -1,6 +1,9 @@
 from copy import deepcopy
 
+import sympy as sp
+
 from .gram import gram_integrand
+from .sympy_utils import parse_model_expression
 
 
 ORDINARY_TYPES = {
@@ -34,7 +37,6 @@ def model_ordinary_integral(extracted):
     return {
         "type": "multiple_integral",
         "strategy": "direct",
-        "confidence": extracted.get("confidence", 1.0),
         "missing_info": [],
         "integrand": str(integrand),
         "integrals": integrals,
@@ -59,7 +61,6 @@ def model_manifold_integral(extracted, parameterized):
     return {
         "type": "multiple_integral",
         "strategy": "gram_manifold",
-        "confidence": min_confidence(extracted.get("confidence"), parameterized.get("confidence")),
         "missing_info": [],
         "integrand": gram_integrand(integrand, parameterization),
         "integrals": normalize_bounds(parameterization["bounds"]),
@@ -102,11 +103,12 @@ def normalize_integrals(extracted):
 
 def normalize_bounds(bounds):
     if isinstance(bounds, list):
-        return [
-            normalize_bound_item(item)
-            for item in bounds
-            if normalize_bound_item(item) is not None
-        ]
+        normalized = []
+        for item in bounds:
+            normalized_item = normalize_bound_item(item)
+            if normalized_item is not None:
+                normalized.append(normalized_item)
+        return order_integrals_by_bound_dependencies(normalized)
     if isinstance(bounds, tuple):
         return normalize_bounds(list(bounds))
     if isinstance(bounds, dict):
@@ -123,8 +125,57 @@ def normalize_bounds(bounds):
             else:
                 continue
             normalized.append({"variable": str(variable), "lower": lower, "upper": upper})
-        return normalized
+        return order_integrals_by_bound_dependencies(normalized)
     return []
+
+
+def order_integrals_by_bound_dependencies(integrals):
+    """Place inner integrals before variables referenced by their bounds."""
+    variables = [item["variable"] for item in integrals]
+    if len(variables) < 2 or len(set(variables)) != len(variables):
+        return integrals
+
+    symbols = {name: sp.Symbol(name) for name in variables}
+    dependencies = {name: set() for name in variables}
+    for item in integrals:
+        variable = item["variable"]
+        for field in ("lower", "upper"):
+            value = item.get(field)
+            if value is None:
+                continue
+            try:
+                expression = parse_model_expression(value, symbols)
+            except (TypeError, ValueError, SyntaxError):
+                continue
+            dependencies[variable].update(
+                str(symbol)
+                for symbol in expression.free_symbols
+                if str(symbol) in dependencies and str(symbol) != variable
+            )
+
+    # If r's bound contains theta, r is the inner variable: r -> theta.
+    indegree = {name: 0 for name in variables}
+    for outer_variables in dependencies.values():
+        for outer_variable in outer_variables:
+            indegree[outer_variable] += 1
+
+    ready = [name for name in variables if indegree[name] == 0]
+    ordered = []
+    while ready:
+        selected = ready.pop(0)
+        ordered.append(selected)
+        for outer_variable in variables:
+            if outer_variable not in dependencies[selected]:
+                continue
+            indegree[outer_variable] -= 1
+            if indegree[outer_variable] == 0:
+                ready.append(outer_variable)
+
+    if len(ordered) != len(variables):
+        return integrals
+
+    by_variable = {item["variable"]: item for item in integrals}
+    return [by_variable[variable] for variable in ordered]
 
 
 def normalize_bound_item(item):
@@ -144,18 +195,5 @@ def unsupported_model(missing_info):
     return {
         "type": "unsupported",
         "strategy": "modeling_failed",
-        "confidence": 0.0,
         "missing_info": list(dict.fromkeys(missing_info)),
     }
-
-
-def min_confidence(*values):
-    numeric = []
-    for value in values:
-        if value is None:
-            continue
-        try:
-            numeric.append(float(value))
-        except (TypeError, ValueError):
-            pass
-    return min(numeric) if numeric else 1.0

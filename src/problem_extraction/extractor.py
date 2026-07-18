@@ -4,6 +4,10 @@ import re
 from openai import OpenAI
 
 from ..common import load_json_from_llm
+from .validation import (
+    validate_and_normalize_bounds,
+    validate_and_normalize_integrand,
+)
 
 
 class ProblemExtractor:
@@ -84,6 +88,9 @@ Repair the integral extraction JSON.
 Return ONLY valid JSON with the same schema. Do not solve or invent data.
 Fix these fields using only visible input: missing={missing}, ambiguous={ambiguous}.
 For area, arc length, or volume without an explicit scalar integrand, use "1".
+Use Python/SymPy syntax in integrand and bounds, such as exp(x), x**2,
+sqrt(x), pi, and inf. Never use TeX commands or braces in calculation fields.
+Return bounds as a list of variable/lower/upper objects, ordered inner to outer.
 If valid, set complete=true and clear both field lists.
 
 Original VLM output:
@@ -132,7 +139,6 @@ def build_extraction_result(extracted, source, attempt=1):
         "complete": complete,
         "missing_fields": validation["missing_fields"],
         "ambiguous_fields": validation["ambiguous_fields"],
-        "confidence": extracted.get("confidence"),
         "attempt": attempt,
         "raw": extracted,
         "validation": validation,
@@ -149,6 +155,8 @@ Use both LaTeX and text. Preserve all visible conditions.
 "problem" must be an English TeX text fragment for direct insertion into a
 LaTeX document body. Use inline math \( ... \). Do not use $...$ or \[...\].
 Escape LaTeX backslashes for JSON.
+Use Python/SymPy syntax in integrand and bounds: exp(x), x**2, sqrt(x), pi,
+and inf. Never use TeX forms such as e^{{x}}, x^{{2}}, or \\frac in these fields.
 
 Schema:
 {{
@@ -156,7 +164,7 @@ Schema:
   "problem": "complete problem as English TeX text with inline math",
   "integrand": "... or null",
   "variables": ["x"],
-  "bounds": "structured variable/lower/upper bounds or null",
+  "bounds": [{{"variable": "x", "lower": "0", "upper": "1"}}],
   "raw_differential": "dx | dy | ds | dS | dA | dV | ...",
   "normalized_measure": "ordinary | planar_area | volume | arc_length | surface_area | unknown",
   "dimension": "positive integer or null",
@@ -166,8 +174,7 @@ Schema:
   "conditions": ["preserved visible conditions"],
   "complete": true,
   "missing_fields": [],
-  "ambiguous_fields": [],
-  "confidence": 0.0
+  "ambiguous_fields": []
 }}
 
 Required:
@@ -181,6 +188,8 @@ Required:
 - If a curve/surface has no stated subset, use the whole curve/surface by default.
   Do not mark bounds missing for that reason.
 - If required visible information is absent, set complete=false and list missing_fields.
+- List bounds from the inner integral to the outer integral.
+- Use bounds=null when bounds do not apply.
 
 VLM output:
 Image: {source["image"]}
@@ -271,6 +280,7 @@ def validate_extracted_problem(extracted):
         "manifold_integral_scalar",
     } and not extracted.get("integrand"):
         missing.append("integrand")
+    missing.extend(extracted.get("_integrand_errors") or [])
     if problem_type in {"indefinite_integral", "definite_integral", "multiple_integral"}:
         if not extracted.get("variables"):
             missing.append("variables")
@@ -287,6 +297,8 @@ def validate_extracted_problem(extracted):
             missing.append("normalized_measure")
         if not extracted.get("domain"):
             missing.append("domain")
+    if problem_type in {"definite_integral", "multiple_integral"}:
+        missing.extend(extracted.get("_bounds_errors") or [])
 
     missing = list(dict.fromkeys(missing))
     ambiguous = list(dict.fromkeys(get_ambiguous_fields(extracted)))
@@ -356,6 +368,25 @@ def normalize_extracted_problem(extracted):
     extracted["conditions"] = normalize_field_list(extracted.get("conditions"))
     if not extracted.get("normalized_measure") and extracted.get("measure"):
         extracted["normalized_measure"] = extracted["measure"]
+    if problem_type in {
+        "indefinite_integral",
+        "definite_integral",
+        "multiple_integral",
+        "manifold_integral_scalar",
+    } and extracted.get("integrand") is not None:
+        integrand, integrand_errors = validate_and_normalize_integrand(
+            extracted["integrand"],
+            extracted["variables"],
+        )
+        extracted["integrand"] = integrand
+        extracted["_integrand_errors"] = integrand_errors
+    if problem_type in {"definite_integral", "multiple_integral"} and extracted.get("bounds") is not None:
+        bounds, bounds_errors = validate_and_normalize_bounds(
+            extracted["bounds"],
+            extracted["variables"],
+        )
+        extracted["bounds"] = bounds
+        extracted["_bounds_errors"] = bounds_errors
 
     if problem_type == "line_integral_scalar":
         extracted["type"] = "manifold_integral_scalar"

@@ -19,6 +19,11 @@ class ExtractionPromptTests(unittest.TestCase):
         self.assertIn("area, arc length, or volume", prompt)
         self.assertIn("whole curve/surface", prompt)
         self.assertIn("missing_fields", prompt)
+        self.assertIn("Python/SymPy syntax in integrand and bounds", prompt)
+        self.assertNotIn("confidence", prompt.lower())
+        self.assertIn("Never use TeX forms", prompt)
+        self.assertIn("inner integral to the outer integral", prompt)
+        self.assertIn('"variable": "x", "lower": "0", "upper": "1"', prompt)
         self.assertIn(r"\int_C x\,ds", prompt)
 
 

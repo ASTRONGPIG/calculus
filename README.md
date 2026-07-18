@@ -11,8 +11,12 @@ src/pipeline.py      Global workflow for all layers and output
 src/vlm/             Local Qwen2.5-VL image-to-text layer
 src/problem_extraction/
                     LLM problem-extraction layer
+src/problem_extraction/validation.py
+                    SymPy validation for integrand and ordinary bounds
 src/parameterization/
                     Manifold integral parameterization layer
+src/parameterization/validation.py
+                    SymPy validation for components and parameter bounds
 src/parameterization/tools/
                     Local parameterization tools, one method per file
 src/modeling/        Deterministic modeling and Gram-matrix standardization
@@ -72,6 +76,14 @@ python main.py --param-only
 python main.py 18 19 --param-only
 ```
 
+Run through deterministic modeling and print the fourth-layer JSON without
+calling SymPy or writing tex/pdf:
+
+```powershell
+python main.py --model-only
+python main.py 18 19 --model-only
+```
+
 Run the full calculation without writing tex/pdf:
 
 ```powershell
@@ -116,10 +128,12 @@ src/vlm/
 src/problem_extraction/
   Uses latex + text from the VLM layer to extract the complete problem.
   Returns structured problem JSON with both printable text and calculation fields.
+  validation.py normalizes and checks integrand and bounds with SymPy.
   Local schema validation retries failed extraction up to three total attempts.
 
 src/parameterization/
   Parameterizes manifold_integral_scalar problems.
+  validation.py normalizes and checks parameters, components, and bounds with SymPy.
   Ordinary one-variable and multiple integrals pass through unchanged.
 
 src/modeling/

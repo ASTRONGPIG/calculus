@@ -55,7 +55,6 @@ def run_extract_only(image_paths, indices=None, vlm_layer=None):
                 "complete": extracted["complete"],
                 "missing_fields": extracted["missing_fields"],
                 "ambiguous_fields": extracted["ambiguous_fields"],
-                "confidence": extracted["confidence"],
                 "attempt": extracted["attempt"],
                 "attempts": extracted["attempts"],
                 "vlm_warnings": vlm_result.get("warnings", []),

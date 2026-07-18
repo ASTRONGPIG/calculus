@@ -84,10 +84,6 @@ class IntegralSolver:
         if integral_type != "multiple_integral":
             raise ValueError(f"Unsupported calculation input type: {integral_type}")
 
-        confidence = data.get("confidence")
-        if confidence is not None and float(confidence) < 0.6:
-            raise ValueError(f"Low confidence model: {confidence}")
-
         missing_info = data.get("missing_info") or []
         if missing_info:
             raise ValueError("Missing information: " + "; ".join(map(str, missing_info)))

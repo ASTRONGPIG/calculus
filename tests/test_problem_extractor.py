@@ -76,6 +76,57 @@ class ProblemExtractorTests(unittest.TestCase):
         self.assertEqual(len(result["attempts"]), 2)
         self.assertEqual(extractor._repair_with_feedback.call_count, 1)
 
+    def test_invalid_bound_expression_retries_and_normalizes_bounds(self):
+        invalid = {
+            "type": "definite_integral",
+            "problem": "Compute the integral.",
+            "integrand": "x",
+            "variables": ["x"],
+            "bounds": [{"variable": "x", "lower": "0", "upper": "e^{x}"}],
+            "complete": True,
+            "missing_fields": [],
+            "ambiguous_fields": [],
+        }
+        valid = {
+            **invalid,
+            "bounds": [{"variable": "x", "lower": 0, "upper": 1}],
+        }
+        extractor = self.make_extractor(invalid, repairs=[valid])
+
+        result = extractor.extract_result(SOURCE)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["attempt"], 2)
+        self.assertEqual(
+            result["bounds"],
+            [{"variable": "x", "lower": "0", "upper": "1"}],
+        )
+        self.assertIn("bounds[0].upper", result["attempts"][0]["missing_fields"])
+
+    def test_invalid_integrand_retries_and_normalizes_expression(self):
+        invalid = {
+            "type": "indefinite_integral",
+            "problem": "Compute the integral.",
+            "integrand": "e^{x}",
+            "variables": ["x"],
+            "bounds": None,
+            "complete": True,
+            "missing_fields": [],
+            "ambiguous_fields": [],
+        }
+        valid = {**invalid, "integrand": "exp(x)"}
+        extractor = self.make_extractor(invalid, repairs=[valid])
+
+        result = extractor.extract_result(SOURCE)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["attempt"], 2)
+        self.assertEqual(result["integrand"], "exp(x)")
+        self.assertIn(
+            "integrand.expression",
+            result["attempts"][0]["missing_fields"],
+        )
+
     def test_stops_after_three_failed_attempts(self):
         invalid = {
             "type": "definite_integral",

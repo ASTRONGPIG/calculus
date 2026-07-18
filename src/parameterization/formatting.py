@@ -26,4 +26,8 @@ def format_parameterization_report(parameterized):
     else:
         lines.append("  <missing>")
 
+    if parameterized.get("error"):
+        error_type = parameterized.get("error_type") or "Error"
+        lines.append(f"Error: {error_type}: {parameterized['error']}")
+
     return "\n".join(lines)
