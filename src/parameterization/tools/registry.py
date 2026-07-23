@@ -3,11 +3,13 @@ from .graph_curve import build_layer as build_graph_curve_layer
 from .graph_surface import build_layer as build_graph_surface_layer
 from .graph_surface_unit_disk import build_layer as build_graph_surface_unit_disk_layer
 from .line_segment import build_layer as build_line_segment_layer
+from .rational_y_tx import build_layer as build_rational_y_tx_layer
 from .sphere_surface import build_layer as build_sphere_surface_layer
 
 
 LAYER_TOOLS = {
     "line_segment": build_line_segment_layer,
+    "rational_y_tx": build_rational_y_tx_layer,
     "circle_curve": build_circle_curve_layer,
     "graph_curve": build_graph_curve_layer,
     "graph_surface": build_graph_surface_layer,

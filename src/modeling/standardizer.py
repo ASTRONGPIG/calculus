@@ -3,6 +3,7 @@ from copy import deepcopy
 import sympy as sp
 
 from .gram import gram_integrand
+from .simplification import simplify_integrand_with_bounds
 from .sympy_utils import parse_model_expression
 
 
@@ -34,7 +35,7 @@ def model_ordinary_integral(extracted):
     if missing:
         return unsupported_model(missing)
 
-    return {
+    modeled = {
         "type": "multiple_integral",
         "strategy": "direct",
         "missing_info": [],
@@ -42,6 +43,10 @@ def model_ordinary_integral(extracted):
         "integrals": integrals,
         "source_type": extracted.get("type"),
     }
+    modeled["integrand"] = simplify_integrand_with_bounds(
+        modeled["integrand"], modeled["integrals"]
+    )
+    return modeled
 
 
 def model_manifold_integral(extracted, parameterized):
@@ -58,7 +63,7 @@ def model_manifold_integral(extracted, parameterized):
     if missing:
         return unsupported_model(missing)
 
-    return {
+    modeled = {
         "type": "multiple_integral",
         "strategy": "gram_manifold",
         "missing_info": [],
@@ -71,6 +76,10 @@ def model_manifold_integral(extracted, parameterized):
             "components": deepcopy(parameterization["components"]),
         },
     }
+    modeled["integrand"] = simplify_integrand_with_bounds(
+        modeled["integrand"], modeled["integrals"]
+    )
+    return modeled
 
 
 def normalize_integrals(extracted):

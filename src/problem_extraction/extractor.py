@@ -7,6 +7,7 @@ from ..common import load_json_from_llm
 from .validation import (
     validate_and_normalize_bounds,
     validate_and_normalize_integrand,
+    validate_problem_tex,
 )
 
 
@@ -83,11 +84,13 @@ class ProblemExtractor:
         previous_json = extracted.get("raw", extracted)
         missing = extracted.get("missing_fields", [])
         ambiguous = extracted.get("ambiguous_fields", [])
-        prompt = f"""
+        prompt = rf"""
 Repair the integral extraction JSON.
 Return ONLY valid JSON with the same schema. Do not solve or invent data.
 Fix these fields using only visible input: missing={missing}, ambiguous={ambiguous}.
 For area, arc length, or volume without an explicit scalar integrand, use "1".
+In problem, keep English outside math mode and put every formula inside \( ... \).
+Do not use $...$ or \[...\].
 Use Python/SymPy syntax in integrand and bounds, such as exp(x), x**2,
 sqrt(x), pi, and inf. Never use TeX commands or braces in calculation fields.
 Return bounds as a list of variable/lower/upper objects, ordered inner to outer.
@@ -155,6 +158,10 @@ Use both LaTeX and text. Preserve all visible conditions.
 "problem" must be an English TeX text fragment for direct insertion into a
 LaTeX document body. Use inline math \( ... \). Do not use $...$ or \[...\].
 Escape LaTeX backslashes for JSON.
+All formulas, variables, equations, bounds, and math commands must be inside
+\( ... \); keep English outside math mode.
+Valid: Evaluate \(\int_0^1 x^2\,dx\).
+Invalid: Evaluate \int_0^1 x^2\,dx.
 Use Python/SymPy syntax in integrand and bounds: exp(x), x**2, sqrt(x), pi,
 and inf. Never use TeX forms such as e^{{x}}, x^{{2}}, or \\frac in these fields.
 
@@ -273,6 +280,8 @@ def validate_extracted_problem(extracted):
 
     if not problem:
         missing.append("problem")
+    else:
+        missing.extend(validate_problem_tex(problem))
     if problem_type in {
         "indefinite_integral",
         "definite_integral",

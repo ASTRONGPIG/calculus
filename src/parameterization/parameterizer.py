@@ -171,6 +171,7 @@ Tools:
 - graph_surface args: {{"dependent":"z","variables":["x","y"],"expression":"f(x,y)","parameters":["u","v"],"bounds":[{{"variable":"u","lower":"...","upper":"..."}},{{"variable":"v","lower":"...","upper":"..."}}]}}
 - graph_surface_unit_disk args: {{"z":"f(x,y)","radius":"1","radial_parameter":"r","angle_parameter":"theta"}}
 - sphere_surface args: {{"radius":"R","part":"full|upper","polar_parameter":"phi","angle_parameter":"theta"}}
+- rational_y_tx args: {{"boundary_x":"x(t) after substituting y=t*x","parameter":"t","lower":"...","upper":"...","fill_region":true,"scale_parameter":"s"}}. Use only when y=t*x gives a rational boundary; set fill_region=true only for the radial region enclosed by that boundary.
 
 Use Python/SymPy syntax in components and bounds: exp(t), sin(t), cos(t),
 sqrt(t), pi, and t**2. Never use TeX forms such as e^{{t}}, t^{{2}}, or \\frac.

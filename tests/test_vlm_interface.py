@@ -34,7 +34,7 @@ class VLMInterfaceTests(unittest.TestCase):
     def test_extraction_completion_checks_structured_manifold_fields(self):
         extracted = {
             "type": "manifold_integral_scalar",
-            "problem": r"\int_C xy\,ds,\ C \text{ is the upper half of the unit circle}",
+            "problem": r"Evaluate \(\int_C xy\,ds\), where \(C\) is the upper half of the unit circle.",
             "integrand": "x*y",
             "variables": ["x", "y"],
             "normalized_measure": "arc_length",
@@ -62,7 +62,7 @@ class VLMInterfaceTests(unittest.TestCase):
     def test_whole_curve_without_bounds_is_complete_test_data(self):
         extracted = {
             "type": "manifold_integral_scalar",
-            "problem": r"\int_C x e^y\,ds,\quad C: y=x^2",
+            "problem": r"Evaluate \(\int_C x e^y\,ds\), where \(C: y=x^2\).",
             "integrand": "x*exp(y)",
             "variables": ["x", "y"],
             "raw_differential": "ds",

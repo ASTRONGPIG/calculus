@@ -1,3 +1,5 @@
+import re
+
 import sympy as sp
 from sympy.parsing.sympy_parser import (
     convert_xor,
@@ -13,10 +15,95 @@ TRANSFORMATIONS = standard_transformations + (
 )
 
 ALIASES = {
+    "acos": sp.acos,
+    "acosh": sp.acosh,
+    "arccos": sp.acos,
+    "arccosh": sp.acosh,
+    "arcsin": sp.asin,
+    "arcsinh": sp.asinh,
+    "arctan": sp.atan,
+    "arctanh": sp.atanh,
+    "asin": sp.asin,
+    "asinh": sp.asinh,
+    "atan": sp.atan,
+    "atanh": sp.atanh,
     "e": sp.E,
     "inf": sp.oo,
     "ln": sp.log,
 }
+
+MATH_ONLY_COMMANDS = {
+    "alpha", "beta", "gamma", "delta", "epsilon", "theta", "lambda",
+    "mu", "pi", "rho", "sigma", "phi", "omega",
+    "int", "iint", "iiint", "oint", "sum", "prod", "lim",
+    "frac", "dfrac", "tfrac", "sqrt", "partial", "nabla",
+    "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp",
+    "infty", "le", "leq", "ge", "geq", "neq", "approx",
+    "cdot", "times", "pm", "mp", "to", "mapsto",
+}
+
+DANGEROUS_TEX_COMMANDS = {
+    "catcode", "csname", "def", "documentclass", "include", "input",
+    "immediate", "newcommand", "openin", "openout", "read",
+    "renewcommand", "usepackage", "write", "write18",
+}
+
+TEX_COMMAND_RE = re.compile(r"\\([A-Za-z]+[0-9]*)")
+
+
+def validate_problem_tex(problem):
+    text = str(problem or "")
+    errors = []
+    in_math = False
+    index = 0
+
+    while index < len(text):
+        if text.startswith(r"\(", index):
+            if in_math:
+                errors.append("problem.unbalanced_math_delimiters")
+            in_math = True
+            index += 2
+            continue
+        if text.startswith(r"\)", index):
+            if not in_math:
+                errors.append("problem.unbalanced_math_delimiters")
+            in_math = False
+            index += 2
+            continue
+        if text.startswith(r"\[", index) or text.startswith(r"\]", index):
+            errors.append("problem.forbidden_math_delimiter")
+            index += 2
+            continue
+
+        char = text[index]
+        if char == "$" and not _is_escaped(text, index):
+            errors.append("problem.forbidden_math_delimiter")
+        elif not in_math and char in {"^", "_"} and not _is_escaped(text, index):
+            errors.append("problem.math_outside_math_mode")
+        elif char == "\\":
+            match = TEX_COMMAND_RE.match(text, index)
+            if match:
+                command = match.group(1)
+                if command in DANGEROUS_TEX_COMMANDS:
+                    errors.append("problem.forbidden_tex_command")
+                elif not in_math and command in MATH_ONLY_COMMANDS:
+                    errors.append("problem.math_outside_math_mode")
+                index = match.end()
+                continue
+        index += 1
+
+    if in_math:
+        errors.append("problem.unbalanced_math_delimiters")
+    return list(dict.fromkeys(errors))
+
+
+def _is_escaped(text, index):
+    backslashes = 0
+    index -= 1
+    while index >= 0 and text[index] == "\\":
+        backslashes += 1
+        index -= 1
+    return backslashes % 2 == 1
 
 
 def validate_and_normalize_integrand(integrand, variables):

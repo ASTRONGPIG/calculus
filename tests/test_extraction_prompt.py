@@ -23,6 +23,8 @@ class ExtractionPromptTests(unittest.TestCase):
         self.assertNotIn("confidence", prompt.lower())
         self.assertIn("Never use TeX forms", prompt)
         self.assertIn("inner integral to the outer integral", prompt)
+        self.assertIn(r"Valid: Evaluate \(\int_0^1 x^2\,dx\)", prompt)
+        self.assertIn(r"Invalid: Evaluate \int_0^1 x^2\,dx", prompt)
         self.assertIn('"variable": "x", "lower": "0", "upper": "1"', prompt)
         self.assertIn(r"\int_C x\,ds", prompt)
 

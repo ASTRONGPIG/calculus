@@ -176,6 +176,38 @@ class ParameterizationPromptTests(unittest.TestCase):
             },
         )
 
+    def test_rational_y_tx_tool_fills_enclosed_region(self):
+        result = apply_layer_parameterization_tool(
+            {
+                "name": "rational_y_tx",
+                "args": {
+                    "boundary_x": "3*t/(1+t**3)",
+                    "parameter": "t",
+                    "lower": "0",
+                    "upper": "inf",
+                    "fill_region": True,
+                    "scale_parameter": "s",
+                },
+            }
+        )
+
+        self.assertEqual(result["dimension"], 2)
+        self.assertEqual(result["parameterization"]["parameters"], ["s", "t"])
+        self.assertEqual(
+            result["parameterization"]["components"],
+            {
+                "x": "3*s*t/(t**3 + 1)",
+                "y": "3*s*t**2/(t**3 + 1)",
+            },
+        )
+        self.assertEqual(
+            result["parameterization"]["bounds"],
+            [
+                {"variable": "s", "lower": "0", "upper": "1"},
+                {"variable": "t", "lower": "0", "upper": "inf"},
+            ],
+        )
+
     def test_line_segment_tool_builds_modeling_problem(self):
         result = apply_layer_parameterization_tool(
             {

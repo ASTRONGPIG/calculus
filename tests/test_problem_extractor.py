@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock
 
 from src.problem_extraction.extractor import ProblemExtractor
+from src.problem_extraction.validation import validate_problem_tex
 
 
 SOURCE = {
@@ -127,6 +128,27 @@ class ProblemExtractorTests(unittest.TestCase):
             result["attempts"][0]["missing_fields"],
         )
 
+    def test_inverse_trigonometric_aliases_are_normalized(self):
+        extractor = self.make_extractor(
+            {
+                "type": "indefinite_integral",
+                "problem": r"Integrate \(\arctan(\sqrt{x})\) with respect to \(x\).",
+                "integrand": "arctan(sqrt(x))",
+                "variables": ["x"],
+                "bounds": None,
+                "complete": True,
+                "missing_fields": [],
+                "ambiguous_fields": [],
+            }
+        )
+
+        result = extractor.extract_result(SOURCE)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["integrand"], "atan(sqrt(x))")
+        self.assertNotIn("a**2", result["integrand"])
+        extractor._repair_with_feedback.assert_not_called()
+
     def test_stops_after_three_failed_attempts(self):
         invalid = {
             "type": "definite_integral",
@@ -166,6 +188,44 @@ class ProblemExtractorTests(unittest.TestCase):
         self.assertTrue(result["complete"])
         self.assertEqual(result["attempt"], 2)
         self.assertIn("valid_json", result["attempts"][0]["missing_fields"])
+
+    def test_math_outside_math_mode_is_retried(self):
+        invalid = {
+            "type": "definite_integral",
+            "problem": r"Evaluate \int_0^1 x^2\,dx.",
+            "integrand": "x**2",
+            "variables": ["x"],
+            "bounds": [{"variable": "x", "lower": "0", "upper": "1"}],
+            "complete": True,
+            "missing_fields": [],
+            "ambiguous_fields": [],
+        }
+        valid = {**invalid, "problem": r"Evaluate \(\int_0^1 x^2\,dx\)."}
+        extractor = self.make_extractor(invalid, repairs=[valid])
+
+        result = extractor.extract_result(SOURCE)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["attempt"], 2)
+        self.assertIn(
+            "problem.math_outside_math_mode",
+            result["attempts"][0]["missing_fields"],
+        )
+
+    def test_problem_tex_validator_checks_invalid_fragments(self):
+        self.assertEqual(validate_problem_tex(r"Evaluate \(x^2\)."), [])
+        self.assertIn(
+            "problem.unbalanced_math_delimiters",
+            validate_problem_tex(r"Evaluate \(x^2."),
+        )
+        self.assertIn(
+            "problem.forbidden_math_delimiter",
+            validate_problem_tex(r"Evaluate $x^2$."),
+        )
+        self.assertIn(
+            "problem.forbidden_tex_command",
+            validate_problem_tex(r"Evaluate \input{secret}."),
+        )
 
 
 if __name__ == "__main__":
